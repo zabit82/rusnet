@@ -9,7 +9,7 @@ from https://www.ip2location.com/free/visitor-blocker
 - `rusnet.txt` — список российских IPv4 CIDR-подсетей (по одной на строку).
 - `rusnet.json` — готовый список в формате AmneziaVPN Split Tunneling JSON.
 - `split/` — разбитые части списка (`rusnet_aa`, `rusnet_ab`).
-- `amnezia_sites.py` — CLI-утилита на Python для конвертации списков CIDR в AmneziaVPN JSON, валидации JSON-файлов и разделения списков на части.
+- `net-tool.py` — CLI-утилита на Python для конвертации списков CIDR в AmneziaVPN JSON, валидации JSON-файлов и разделения списков на части.
 
 ## Требования
 
@@ -35,16 +35,16 @@ from https://www.ip2location.com/free/visitor-blocker
 
 ```bash
 # Запись в rusnet.json (по умолчанию используется имя входного файла с расширением .json)
-python3 amnezia_sites.py convert rusnet.txt
+python3 net-tool.py convert rusnet.txt
 
 # Указание выходного файла вручную
-python3 amnezia_sites.py convert rusnet.txt -o out.json
+python3 net-tool.py convert rusnet.txt -o out.json
 
 # Нормализация CIDR, объединение подсетей и пропуск некорректных строк
-python3 amnezia_sites.py convert input.txt -o out.json --normalize --collapse --skip-invalid
+python3 net-tool.py convert input.txt -o out.json --normalize --collapse --skip-invalid
 
 # Чтение из stdin и вывод компактного JSON в stdout
-cat rusnet.txt | python3 amnezia_sites.py convert - --compact
+cat rusnet.txt | python3 net-tool.py convert - --compact
 ```
 
 ### Флаги `convert`
@@ -73,16 +73,16 @@ cat rusnet.txt | python3 amnezia_sites.py convert - --compact
 
 ```bash
 # Обычная проверка
-python3 amnezia_sites.py validate rusnet.json
+python3 net-tool.py validate rusnet.json
 
 # Строгий режим (любое предупреждение считается ошибкой)
-python3 amnezia_sites.py validate rusnet.json --strict
+python3 net-tool.py validate rusnet.json --strict
 
 # Показать все ошибки и предупреждения без ограничения (по умолчанию не более 50)
-python3 amnezia_sites.py validate rusnet.json --max-errors 0
+python3 net-tool.py validate rusnet.json --max-errors 0
 
 # Проверка JSON из stdin
-cat rusnet.json | python3 amnezia_sites.py validate -
+cat rusnet.json | python3 net-tool.py validate -
 ```
 
 ### Коды возврата `validate`
@@ -99,16 +99,16 @@ cat rusnet.json | python3 amnezia_sites.py validate -
 
 ```bash
 # Разделить rusnet.txt пополам в каталог split/ (rusnet_aa и rusnet_ab)
-python3 amnezia_sites.py split
+python3 net-tool.py split
 
 # То же самое с явным указанием файла
-python3 amnezia_sites.py split rusnet.txt
+python3 net-tool.py split rusnet.txt
 
 # Разделить rusnet.json пополам в split/rusnet_aa.json и split/rusnet_ab.json
-python3 amnezia_sites.py split rusnet.json
+python3 net-tool.py split rusnet.json
 
 # Разделить на 4 части в другой каталог
-python3 amnezia_sites.py split rusnet.txt -n 4 -d custom_split
+python3 net-tool.py split rusnet.txt -n 4 -d custom_split
 ```
 
 ### Флаги `split`
