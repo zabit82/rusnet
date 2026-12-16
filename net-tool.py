@@ -726,7 +726,7 @@ def _cmd_split(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI argument parser."""
     parser = argparse.ArgumentParser(
-        prog="amnezia_sites.py",
+        prog="net-tool.py",
         description=(
             "Validate AmneziaVPN split-tunneling JSON files, convert CIDR lists to JSON, "
             "and split lists into parts."
