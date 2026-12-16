@@ -4,14 +4,16 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 import ipaddress
 import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
+
+T = TypeVar("T")
 
 ALLOWED_KEYS = frozenset({"hostname", "ip", "ips"})
 
@@ -60,6 +62,16 @@ class ConversionResult:
     skipped: list[tuple[int, str, str]]
     duplicates_removed: int
     input_count: int
+
+
+@dataclass
+class SplitResult:
+    """Result of splitting a CIDR list or AmneziaVPN JSON file into parts."""
+
+    output_files: list[tuple[Path, int]]
+    total_items: int
+    skipped: list[tuple[int, str, str]]
+    duplicates_removed: int
 
 
 def _validate_ipv4_or_cidr(value: str) -> tuple[str | None, str | None]:
@@ -488,6 +500,107 @@ def convert_file(
     return result
 
 
+def _alpha_suffix(index: int) -> str:
+    """Return a two-letter lowercase alphabetic suffix ('aa', 'ab', ..., 'zz')."""
+    if not 0 <= index < 26 * 26:
+        raise ValueError(f"part index {index} out of range (0..{26 * 26 - 1})")
+    first, second = divmod(index, 26)
+    return f"{chr(ord('a') + first)}{chr(ord('a') + second)}"
+
+
+def split_items(items: Sequence[T], parts: int = 2) -> list[list[T]]:
+    """Split a sequence into `parts` contiguous balanced chunks."""
+    if not 2 <= parts <= 26 * 26:
+        raise ValueError(f"parts must be between 2 and {26 * 26}, got {parts}")
+    base, extra = divmod(len(items), parts)
+    chunks: list[list[T]] = []
+    offset = 0
+    for i in range(parts):
+        size = base + (1 if i < extra else 0)
+        chunks.append(list(items[offset : offset + size]))
+        offset += size
+    return chunks
+
+
+def split_file(
+    input_path: Path | str,
+    output_dir: Path | str | None = None,
+    *,
+    parts: int = 2,
+    prefix: str | None = None,
+    file_format: Literal["auto", "text", "json"] = "auto",
+    normalize: bool = False,
+    dedupe: bool = False,
+    collapse: bool = False,
+    skip_invalid: bool = False,
+    compact: bool = False,
+) -> SplitResult:
+    """Split a CIDR text file or AmneziaVPN JSON file into balanced parts."""
+    if not 2 <= parts <= 26 * 26:
+        raise ValueError(f"parts must be between 2 and {26 * 26}, got {parts}")
+
+    in_path = Path(input_path)
+    resolved_format: Literal["text", "json"]
+    if file_format == "auto":
+        resolved_format = "json" if in_path.suffix.lower() == ".json" else "text"
+    else:
+        resolved_format = file_format
+
+    out_dir = Path(output_dir) if output_dir is not None else in_path.parent / "split"
+    resolved_prefix = prefix if prefix is not None else f"{in_path.stem}_"
+
+    raw = in_path.read_text(encoding="utf-8")
+
+    if resolved_format == "json":
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+            ) from exc
+        if not isinstance(data, list):
+            raise ValueError(f"root must be a JSON array, got {type(data).__name__}")
+
+        chunks = split_items(data, parts=parts)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        output_files: list[tuple[Path, int]] = []
+        for idx, chunk in enumerate(chunks):
+            out_path = out_dir / f"{resolved_prefix}{_alpha_suffix(idx)}.json"
+            out_path.write_text(format_amnezia_json(chunk, compact=compact), encoding="utf-8")
+            output_files.append((out_path, len(chunk)))
+
+        return SplitResult(
+            output_files=output_files,
+            total_items=len(data),
+            skipped=[],
+            duplicates_removed=0,
+        )
+
+    conv = convert_cidr_lines(
+        raw.splitlines(),
+        normalize=normalize,
+        dedupe=dedupe,
+        collapse=collapse,
+        skip_invalid=skip_invalid,
+    )
+    cidrs = [entry["hostname"] for entry in conv.entries]
+    chunks = split_items(cidrs, parts=parts)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    output_files = []
+    for idx, chunk in enumerate(chunks):
+        out_path = out_dir / f"{resolved_prefix}{_alpha_suffix(idx)}"
+        payload = ("\n".join(chunk) + "\n") if chunk else ""
+        out_path.write_text(payload, encoding="utf-8")
+        output_files.append((out_path, len(chunk)))
+
+    return SplitResult(
+        output_files=output_files,
+        total_items=len(cidrs),
+        skipped=conv.skipped,
+        duplicates_removed=conv.duplicates_removed,
+    )
+
+
 def _print_issues(issues: list[ValidationIssue], max_items: int, label: str) -> None:
     """Print validation issues to stderr, bounded by max_items (0 = unlimited)."""
     if not issues:
@@ -573,11 +686,51 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_split(args: argparse.Namespace) -> int:
+    try:
+        result = split_file(
+            args.input,
+            args.output_dir,
+            parts=args.parts,
+            prefix=args.prefix,
+            file_format=args.format,
+            normalize=args.normalize,
+            dedupe=args.dedupe,
+            collapse=args.collapse,
+            skip_invalid=args.skip_invalid,
+            compact=args.compact,
+        )
+    except OSError as exc:
+        print(f"I/O error: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"Split error: {exc}", file=sys.stderr)
+        return 1
+
+    if result.skipped:
+        for line_no, raw_line, reason in result.skipped:
+            print(
+                f"[WARNING] line {line_no}: skipped '{raw_line}' ({reason})",
+                file=sys.stderr,
+            )
+
+    parts_desc = ", ".join(f"{path} ({count})" for path, count in result.output_files)
+    print(
+        f"Split {result.total_items} item(s) into {len(result.output_files)} file(s)"
+        f" (removed {result.duplicates_removed}, skipped {len(result.skipped)})"
+        f" -> {parts_desc}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="amnezia_sites.py",
-        description="Validate AmneziaVPN split-tunneling JSON files and convert CIDR lists to JSON.",
+        description=(
+            "Validate AmneziaVPN split-tunneling JSON files, convert CIDR lists to JSON, "
+            "and split lists into parts."
+        ),
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -642,6 +795,67 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output compact JSON instead of 4-space indented JSON.",
     )
     convert_parser.set_defaults(func=_cmd_convert)
+
+    split_parser = subparsers.add_parser(
+        "split",
+        help="Split a CIDR list or AmneziaVPN JSON file into balanced parts.",
+    )
+    split_parser.add_argument(
+        "input",
+        nargs="?",
+        default="rusnet.txt",
+        help="Path to the CIDR text or AmneziaVPN JSON file (default: rusnet.txt).",
+    )
+    split_parser.add_argument(
+        "-d",
+        "--output-dir",
+        default=None,
+        help="Output directory for split files (default: <input_dir>/split).",
+    )
+    split_parser.add_argument(
+        "-n",
+        "--parts",
+        type=int,
+        default=2,
+        help="Number of parts to split into (default: 2).",
+    )
+    split_parser.add_argument(
+        "--prefix",
+        default=None,
+        help="Filename prefix for output parts (default: <input_stem>_).",
+    )
+    split_parser.add_argument(
+        "--format",
+        choices=["auto", "text", "json"],
+        default="auto",
+        help="Input/output format: auto, text, or json (default: auto).",
+    )
+    split_parser.add_argument(
+        "--normalize",
+        action="store_true",
+        help="Allow host bits in CIDRs and normalize to network address (text mode).",
+    )
+    split_parser.add_argument(
+        "--dedupe",
+        action="store_true",
+        help="Deduplicate CIDRs while preserving order before splitting (text mode).",
+    )
+    split_parser.add_argument(
+        "--collapse",
+        action="store_true",
+        help="Merge overlapping and adjacent CIDRs before splitting (text mode).",
+    )
+    split_parser.add_argument(
+        "--skip-invalid",
+        action="store_true",
+        help="Skip invalid lines and report warnings instead of failing (text mode).",
+    )
+    split_parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="Output compact JSON instead of 4-space indented JSON (json mode).",
+    )
+    split_parser.set_defaults(func=_cmd_split)
 
     return parser
 

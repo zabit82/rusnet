@@ -9,7 +9,7 @@ from https://www.ip2location.com/free/visitor-blocker
 - `rusnet.txt` — список российских IPv4 CIDR-подсетей (по одной на строку).
 - `rusnet.json` — готовый список в формате AmneziaVPN Split Tunneling JSON.
 - `split/` — разбитые части списка (`rusnet_aa`, `rusnet_ab`).
-- `amnezia_sites.py` — CLI-утилита на Python для конвертации списков CIDR в AmneziaVPN JSON и валидации JSON-файлов.
+- `amnezia_sites.py` — CLI-утилита на Python для конвертации списков CIDR в AmneziaVPN JSON, валидации JSON-файлов и разделения списков на части.
 
 ## Требования
 
@@ -90,4 +90,39 @@ cat rusnet.json | python3 amnezia_sites.py validate -
 - `0` — файл валиден (и без предупреждений в режиме `--strict`).
 - `1` — найдены ошибки валидации (или предупреждения при `--strict`).
 - `2` — ошибка чтения файла или аргументов CLI.
+
+## Разделение списка (`split`)
+
+Делит текстовый список CIDR (например, `rusnet.txt`) или AmneziaVPN JSON (`rusnet.json`) на равные части (по умолчанию пополам — `--parts 2`). Для текстового списка комментарии `#`/`//` и пустые строки автоматически отбрасываются, а части сохраняются без расширения (`split/rusnet_aa`, `split/rusnet_ab`). Для JSON части сохраняются с расширением `.json` (`split/rusnet_aa.json`, `split/rusnet_ab.json`).
+
+### Примеры команд
+
+```bash
+# Разделить rusnet.txt пополам в каталог split/ (rusnet_aa и rusnet_ab)
+python3 amnezia_sites.py split
+
+# То же самое с явным указанием файла
+python3 amnezia_sites.py split rusnet.txt
+
+# Разделить rusnet.json пополам в split/rusnet_aa.json и split/rusnet_ab.json
+python3 amnezia_sites.py split rusnet.json
+
+# Разделить на 4 части в другой каталог
+python3 amnezia_sites.py split rusnet.txt -n 4 -d custom_split
+```
+
+### Флаги `split`
+
+| Флаг | Описание |
+| --- | --- |
+| `input` | Путь к текстовому списку CIDR или AmneziaVPN JSON (по умолчанию `rusnet.txt`). |
+| `-d`, `--output-dir` | Каталог для выходных файлов (по умолчанию `<input_dir>/split`). |
+| `-n`, `--parts` | Количество частей (от `2` до `676`, по умолчанию `2`). |
+| `--prefix` | Префикс имени выходных файлов (по умолчанию `<input_stem>_`). |
+| `--format` | Формат входа/выхода: `auto`, `text` или `json` (по умолчанию `auto` по расширению). |
+| `--normalize` | Разрешает ненулевые host-биты в CIDR и приводит адрес к адресу сети (режим `text`). |
+| `--dedupe` | Удаляет дубликаты CIDR перед разделением (режим `text`). |
+| `--collapse` | Объединяет пересекающиеся и смежные подсети перед разделением (режим `text`). |
+| `--skip-invalid` | Пропускает некорректные строки с предупреждением в stderr (режим `text`). |
+| `--compact` | Записывает компактный JSON без отступов (режим `json`). |
 
